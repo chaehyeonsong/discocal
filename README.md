@@ -20,17 +20,19 @@ Discocal supports:
 
 ## News
 <!-- :round_pushpin: :Patch notes,    :tada:: awards -->
-**(26.12.24) The calibration speed is 10~30 times faster**
+**(26.12.24) The calibration speed is 10~30 times faster, and results are now shown in a web viewer**
 
-The speed-up comes from two changes. First, the default build is now optimized (`Release`); previously the code was compiled without any optimization flag unless a build type was given. Second, the optimizer now uses automatic differentiation instead of numerical differentiation: the moment-based projection is rewritten in a differentiable form, so the Jacobians are exact and much cheaper to compute. If you already have a build directory, re-run `cmake -DCMAKE_BUILD_TYPE=Release ..` to get the optimized build.
+**Speed:** The speed-up comes from two changes. First, the default build is now optimized (`Release`); previously the code was compiled without any optimization flag unless a build type was given. Second, the optimizer now uses automatic differentiation instead of numerical differentiation: the moment-based projection is rewritten in a differentiable form, so the Jacobians are exact and much cheaper to compute. If you already have a build directory, re-run `cmake -DCMAKE_BUILD_TYPE=Release ..` to get the optimized build.
 
+**Web viewer:** The OpenCV windows are replaced by a page in your web browser. You can check all detections at once, exclude wrong ones, and calibrate again with one click. It needs no GUI library, so it also works over SSH and fixes the crash on Ubuntu 26.04. Set `visualize: true` in the config file to use it (see [Run](#2-run)).
 
+<img src="./figs/webviewer_sample.png" width="800" alt="Web viewer showing the calibration result, the uncertainty map and the detected images">
 
 **(25.12.24) Stereo calibration update — significantly improved accuracy**
 
 Previously, the code did not incorporate measurement uncertainty during the stereo calibration process, and the relative camera pose was computed by simple averaging. We now integrate uncertainty into the extrinsic calibration and add an optimization step to further improve accuracy and robustness.
 
-- 26.12.24. :round_pushpin: **Huge update** Now, the calibration speed is 10~30 times faster
+- 26.12.24. :round_pushpin: **Huge update** Now, the calibration speed is 10~30 times faster, and a web viewer replaces the OpenCV windows.
 - 25.12.24. :round_pushpin: Enhance the performance of stereo calibration.
 - 25.09.22. :round_pushpin: Now discocal supports asymmetyric grids.
 - 25.05.30. :round_pushpin: **The uncertainty-aware version is released.** It is more accurate and robust.
