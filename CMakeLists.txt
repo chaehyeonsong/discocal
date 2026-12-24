@@ -5,6 +5,12 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 project(discocal)
 
+# Optimized build by default: with an empty build type no -O flag is used at all.
+# For debugging: cmake -DCMAKE_BUILD_TYPE=Debug ..
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
 find_package(OpenCV REQUIRED)
 find_package(yaml-cpp REQUIRED)
 add_subdirectory(src/lib_calib)

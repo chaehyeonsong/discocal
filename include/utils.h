@@ -116,10 +116,11 @@ struct Shape{
         y = m01/m00;
     }
     double uncertainty(){
-        double det = Kxx*Kyy-Kxy*Kxy;
-        return 0.5*(log(2*M_PI*det)+1.0);
-        // return Kxx+Kxy;
-        // return Kxx*Kyy-Kxy*Kxy;
+        // double det = Kxx*Kyy-Kxy*Kxy;
+        // double unc = 0.5*(log(2*M_PI*det)+1.0);
+
+        double unc = sqrt((Kxx + Kyy)*2.0);
+        return unc;
     }
     std::string to_string(){
         std::string str = std::to_string(x) + "\t"+std::to_string(y) + "\t"+std::to_string(Kxx) + "\t"+std::to_string(Kxy) + "\t"+std::to_string(Kyy);

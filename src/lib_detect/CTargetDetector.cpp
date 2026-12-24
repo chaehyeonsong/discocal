@@ -239,23 +239,43 @@ bool TargetDetector::circle_compare( circle_info circle1,  circle_info circle2){
 }
 
 int TargetDetector::intensity_range(const  cv::Mat &gray_img, int x, int y, float step_x, float step_y, int step_length){
-    int height = gray_img.rows;
-    int width = gray_img.cols;
-    int min = 255;
-    int max = 0;
+    // max-min intensity over the samples (x + round(step_x*i), y + round(step_y*i)), i in [-step_length, step_length].
+    // round() is odd, so the offsets of -i are the negated offsets of +i: compute each offset once.
+    const int height = gray_img.rows;
+    const int width = gray_img.cols;
+    const uchar* data = gray_img.data;
+    const size_t stride = gray_img.step;
 
-    for(int i = -step_length; i<=step_length; i++){
-        int xi = x + round(step_x*i);
-        int yi = y + round(step_y*i);
-        xi = xi>0 ? xi : 0;
-        xi = xi<width ? xi : width-1;
-        yi = yi>0 ? yi : 0;
-        yi = yi<height ? yi : height-1;
-        int value = gray_img.at<uchar>(yi, xi);
-        max = value > max ? value : max;
-        min = value < min ? value : min;        
+    // round half away from zero (same as std::round), without the libm call
+    auto round_offset = [](float v){ return (int)((double)v + std::copysign(0.5, (double)v)); };
+    auto clamp = [](int v, int upper){ return v>0 ? (v<upper ? v : upper-1) : 0; };
+
+    // offsets grow with i, so the largest one decides whether clamping is needed at all
+    const int max_ox = std::abs(round_offset(step_x*step_length));
+    const int max_oy = std::abs(round_offset(step_y*step_length));
+    const bool interior = x-max_ox>=0 && x+max_ox<width && y-max_oy>=0 && y+max_oy<height;
+
+    int value = data[clamp(y,height)*stride + clamp(x,width)];
+    int min = value;
+    int max = value;
+
+    for(int i = 1; i<=step_length; i++){
+        const int ox = round_offset(step_x*i);
+        const int oy = round_offset(step_y*i);
+        int x1 = x+ox, y1 = y+oy;
+        int x2 = x-ox, y2 = y-oy;
+        if(!interior){
+            x1 = clamp(x1,width);  y1 = clamp(y1,height);
+            x2 = clamp(x2,width);  y2 = clamp(y2,height);
+        }
+        const int v1 = data[y1*stride + x1];
+        const int v2 = data[y2*stride + x2];
+        max = v1 > max ? v1 : max;
+        min = v1 < min ? v1 : min;
+        max = v2 > max ? v2 : max;
+        min = v2 < min ? v2 : min;
     }
-    
+
     return max-min;
 }
 
@@ -337,95 +357,96 @@ bool TargetDetector::cal_shape_cov(const vector<cv::Point2i> &contour, Shape* sh
     int step_length=10;
     int width = gray_img.cols;
     int n = contour.size();
-    Eigen::ArrayXd J00(2*n);
-    Eigen::ArrayXd J10(2*n);
-    Eigen::ArrayXd J01(2*n);
-    Eigen::ArrayXXd Jc(2,2*n);
-    J00.setZero();
-    J10.setZero();
-    J01.setZero();
-    Jc.setZero();
-    
-    double s = pow(1,2);
-    double z=1/s*2/3;
+    if(n<3) return false;
+
+    double z=1.0;
     float * grad_x3_ptr = (float*) grad_x3.data;
     float * grad_y3_ptr = (float*) grad_y3.data;
 
-    std::vector<Eigen::Triplet<double>> triplets;
-    triplets.reserve(10 * n);
-    #pragma omp parallel
-    {
-        std::vector<Eigen::Triplet<double>> local_triplets;
-
-        #pragma omp for nowait
-        for (int i = 0; i < n; i++) {
-            int curr_x_index = 2 * i;
-            int curr_y_index = (curr_x_index + 1) % (2 * n);
-            int next_x_index = (curr_x_index + 2) % (2 * n);
-            int next_y_index = (curr_x_index + 3) % (2 * n);
-
-            local_triplets.emplace_back(curr_x_index, next_x_index, -z);
-            local_triplets.emplace_back(next_x_index, curr_x_index, -z);
-            local_triplets.emplace_back(curr_y_index, next_y_index, -z);
-            local_triplets.emplace_back(next_y_index, curr_y_index, -z);
-        }
-
-        #pragma omp for nowait
-        for (int i = 0; i < n; i++) {
-            int i_p = (i - 1 + n) % n;
-            int i_c = i;
-            int i_f = (i + 1) % n;
-
-            cv::Point2i pt_p = contour[i_p];
-            cv::Point2i pt_c = contour[i_c];
-            cv::Point2i pt_f = contour[i_f];
-
-            int x_p = pt_p.x, y_p = pt_p.y;
-            int x_c = pt_c.x, y_c = pt_c.y;
-            int x_f = pt_f.x, y_f = pt_f.y;
-
-            J00(2 * i_c) = y_p - y_f;
-            J00(2 * i_c + 1) = x_f - x_p;
-            J10(2 * i_c) = x_f * (y_c - y_f) + 2 * x_c * (y_p - y_f) + x_p * (y_p - y_c);
-            J10(2 * i_c + 1) = (x_f - x_p) * (x_f + x_c + x_p);
-            J01(2 * i_c) = (y_p - y_f) * (y_f + y_c + y_p);
-            J01(2 * i_c + 1) = y_f * (x_f - x_c) + 2 * y_c * (x_f - x_p) + y_p * (x_c - x_p);
-
-            int pos = y_c * width + x_c;
-            float gx_i = grad_x3_ptr[pos];
-            float gy_i = grad_y3_ptr[pos];
-            float gn_i = sqrt(gx_i * gx_i + gy_i * gy_i) + numerical_stable;
-            float step_x = gx_i / gn_i;
-            float step_y = gy_i / gn_i;
-            double delta = intensity_range(gray_img, x_c, y_c, step_x, step_y, step_length) + 0.0;
-
-            Eigen::Matrix2d V, W, likelihood_i;
-            V << step_x, -step_y,
-                step_y,  step_x;
-            W << pow(gn_i * 4 / delta, 2), 0,
-                0, 0;
-            likelihood_i = V * W * V.transpose();
-
-            int idx = 2 * i_c;
-            local_triplets.emplace_back(idx,     idx,     likelihood_i(0,0) + 2 * z + numerical_stable);
-            local_triplets.emplace_back(idx + 1, idx,     likelihood_i(1,0));
-            local_triplets.emplace_back(idx,     idx + 1, likelihood_i(0,1));
-            local_triplets.emplace_back(idx + 1, idx + 1, likelihood_i(1,1) + 2 * z + numerical_stable);
-        }
-
-        #pragma omp critical
-        triplets.insert(triplets.end(), local_triplets.begin(), local_triplets.end());
-    }
-    Eigen::SparseMatrix<double> sparse_p_info(2 * n, 2 * n);
-    sparse_p_info.setFromTriplets(triplets.begin(), triplets.end());
-
+    // Information matrix P of the contour points (2n x 2n, point i <-> rows 2i, 2i+1):
+    //   block (i, i)           : D_i = likelihood_i + (2z + numerical_stable) I
+    //   block (i, i+-1 mod n)  : -z I
+    // P is a cyclic block-tridiagonal SPD matrix, so c_cov = Jc * P^-1 * Jc^T is computed by a
+    // direct O(n) block elimination. No sparse matrix is assembled.
+    typedef Eigen::Matrix<double,2,4> Matrix24d;
+    std::vector<Eigen::Matrix2d> D(n), B(n);   // B_i = Jc(:, 2i:2i+1)^T
 
     double M00 = shape->m00*2;
-    Jc.row(0) = (J10/3-J00*shape->x)/(M00+numerical_stable);
-    Jc.row(1) = (J01/3-J00*shape->y)/(M00+numerical_stable);
+    const double inv_M00 = 1.0/(M00+numerical_stable);
+    const double cx = shape->x;
+    const double cy = shape->y;
 
-    Eigen::SimplicialCholesky<Eigen::SparseMatrix<double>> chol(sparse_p_info);
-    Eigen::Matrix2d c_cov = Jc.matrix() *chol.solve(Jc.matrix().transpose());
+    for (int i = 0; i < n; i++) {
+        const cv::Point2i &pt_p = contour[i == 0 ? n - 1 : i - 1];
+        const cv::Point2i &pt_c = contour[i];
+        const cv::Point2i &pt_f = contour[i == n - 1 ? 0 : i + 1];
+
+        int x_p = pt_p.x, y_p = pt_p.y;
+        int x_c = pt_c.x, y_c = pt_c.y;
+        int x_f = pt_f.x, y_f = pt_f.y;
+
+        // d(M00, M10, M01)/d(x_c, y_c)
+        double J00_x = y_p - y_f;
+        double J00_y = x_f - x_p;
+        double J10_x = x_f * (y_c - y_f) + 2 * x_c * (y_p - y_f) + x_p * (y_p - y_c);
+        double J10_y = (x_f - x_p) * (x_f + x_c + x_p);
+        double J01_x = (y_p - y_f) * (y_f + y_c + y_p);
+        double J01_y = y_f * (x_f - x_c) + 2 * y_c * (x_f - x_p) + y_p * (x_c - x_p);
+
+        // d(centroid x, centroid y)/d(x_c, y_c)
+        B[i] << (J10_x / 3 - J00_x * cx) * inv_M00, (J01_x / 3 - J00_x * cy) * inv_M00,
+                (J10_y / 3 - J00_y * cx) * inv_M00, (J01_y / 3 - J00_y * cy) * inv_M00;
+
+        int pos = y_c * width + x_c;
+        float gx_i = grad_x3_ptr[pos];
+        float gy_i = grad_y3_ptr[pos];
+        float gn_i = sqrt(gx_i * gx_i + gy_i * gy_i) + numerical_stable;
+        float step_x = gx_i / gn_i;
+        float step_y = gy_i / gn_i;
+        double delta = intensity_range(gray_img, x_c, y_c, step_x, step_y, step_length) + 0.0;
+
+        // delta == 0 gives an infinite weight, i.e. a NaN covariance: reject the contour (as before).
+        if (delta == 0) return false;
+
+        // likelihood_i = V * diag(w, 0) * V^T, V = [step_x, -step_y; step_y, step_x]
+        double w = pow(gn_i * 6 / delta, 2);
+        double sx = step_x, sy = step_y;
+        D[i] << w * sx * sx + 2 * z + numerical_stable, w * sx * sy,
+                w * sx * sy, w * sy * sy + 2 * z + numerical_stable;
+    }
+
+    // P = [ T    U       ]   T: block-tridiagonal over points 0..m-1 (m = n-1)
+    //     [ U^T  D_{n-1} ]   U: -z I at points 0 and m-1 (cyclic neighbours of point n-1)
+    // Solve T * [Y_B | Y_U] = [B | U] by block Thomas elimination, then close the cycle with the
+    // 2x2 Schur complement of the last point.
+    const int m = n - 1;
+    std::vector<Eigen::Matrix2d> Dinv(m);
+    std::vector<Matrix24d> R(m);   // [B_i | U_i] -> forward-eliminated -> [Y_B,i | Y_U,i]
+
+    Dinv[0] = D[0].inverse();
+    R[0].leftCols<2>() = B[0];
+    R[0].rightCols<2>() = -z * Eigen::Matrix2d::Identity();
+    for (int i = 1; i < m; i++) {
+        R[i].leftCols<2>() = B[i];
+        R[i].rightCols<2>().setZero();
+        if (i == m - 1) R[i].rightCols<2>() -= z * Eigen::Matrix2d::Identity();
+        R[i] += z * (Dinv[i - 1] * R[i - 1]);
+        Dinv[i] = (D[i] - (z * z) * Dinv[i - 1]).inverse();
+    }
+    R[m - 1] = Dinv[m - 1] * R[m - 1];
+    for (int i = m - 2; i >= 0; i--) {
+        Matrix24d rhs_i = R[i] + z * R[i + 1];
+        R[i] = Dinv[i] * rhs_i;
+    }
+
+    Eigen::Matrix2d S = D[m] + z * (R[0].rightCols<2>() + R[m - 1].rightCols<2>());
+    Eigen::Matrix2d rhs_last = B[m] + z * (R[0].leftCols<2>() + R[m - 1].leftCols<2>());
+    Eigen::Matrix2d X_last = S.inverse() * rhs_last;   // P^-1 * Jc^T at point n-1
+
+    Eigen::Matrix2d c_cov = B[m].transpose() * X_last;
+    for (int i = 0; i < m; i++) {
+        c_cov += B[i].transpose() * (R[i].leftCols<2>() - R[i].rightCols<2>() * X_last);
+    }
 
 
     if (isnan(c_cov(0,0)) || isnan(c_cov(1,0)) || isnan(c_cov(1,1))) return false;

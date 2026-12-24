@@ -69,7 +69,8 @@ void MonoCalibration::mono_calibration(YAML::Node node){
     cout<<"Image_dir:"<<img_dir<<endl;
     for (const auto & file : std::filesystem::directory_iterator(img_dir)){
         string s = file.path();
-        string path = split<string>(s,'/').back();
+        // file name only; split<string>() would cut it at the first space
+        string path = file.path().filename().string();
         // if (path.find(type) == string::npos) continue;
         if(check_img_path(path)){
             imgs.push_back(s);

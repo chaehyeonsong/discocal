@@ -82,7 +82,8 @@ pair<vector<se3>, vector<Target>> StereoCalibration::calExtrinsic(YAML::Node arg
     for (const auto &file : std::filesystem::directory_iterator(img_dir))
     {
         string s = file.path();
-        string path = split<string>(s, '/').back();
+        // file name only; split<string>() would cut it at the first space
+        string path = file.path().filename().string();
         if (check_img_path(path))
         {
             imgs.push_back(s);

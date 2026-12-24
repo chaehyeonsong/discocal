@@ -1,6 +1,9 @@
 #ifndef __C_FUNCTORS_H__
 #define __C_FUNCTORS_H__
 
+#include <memory>
+#include <array>
+
 #include "utils.h"
 #include "CMomentsTracker.h"
 #include "CLieAlgebra.h"
@@ -23,7 +26,7 @@ struct CalibrationFunctor {
         this->radius= radius;
         this->mode = mode;
         this-> use_weight = use_weight;
-        this->tracker = new MomentsTracker(n_d);
+        this->tracker.reset(new MomentsTracker(n_d));
     }
 
     template <typename T>
@@ -75,7 +78,7 @@ struct CalibrationFunctor {
         double radius;
         vector<Shape> origin_target;
         vector<Shape> target;
-        MomentsTracker* tracker;
+        std::unique_ptr<MomentsTracker> tracker;
         // bool normalize;
 };
 
@@ -87,7 +90,7 @@ struct SubCalibrationFunctor {
         this->radius= radius;
         this->mode = mode;
         this-> use_weight = use_weight;
-        this->tracker = new MomentsTracker(n_d);
+        this->tracker.reset(new MomentsTracker(n_d));
     }
 
     template <typename T>
@@ -145,8 +148,49 @@ struct SubCalibrationFunctor {
         double radius;
         vector<Shape> origin_target;
         vector<Shape> target;
-        MomentsTracker* tracker;
+        std::unique_ptr<MomentsTracker> tracker;
         // bool normalize;
+};
+
+// Cost of one circle for projection mode 0 (moments), for ceres::AutoDiffCostFunction. Same residual as
+// CalibrationFunctor with mode 0 and a single point; the projection is MomentsTracker::project_circle,
+// which has no eigen-decomposition and is therefore differentiable for every pose.
+struct AutoDiffCalibrationFunctor {
+    AutoDiffCalibrationFunctor(const Shape& origin_target, const Shape& target, double radius, std::shared_ptr<const MomentsTracker> tracker, bool use_weight=false)
+        : radius(radius),
+          wx(origin_target.x),
+          wy(origin_target.y),
+          u_o(target.x),
+          v_o(target.y),
+          tracker(tracker) {
+        if(use_weight){
+            Eigen::Matrix2d cov;
+            cov<<target.Kxx , target.Kxy , target.Kxy , target.Kyy;
+            Eigen::LLT<Eigen::Matrix2d> lltOfA(cov.inverse()); // compute the Cholesky decomposition of A
+            Eigen::Matrix2d L = lltOfA.matrixL();
+            c1= L(0,0);
+            c2= L(1,0);
+            c3= L(1,1);
+        }
+    }
+
+    template <typename T>
+    bool operator()(const T* const fcs, const T* const distorsion, const T* const rot, const T* const trans,T* residual) const {
+        const Eigen::Matrix<T, 3, 3> E = LieAlgebra::to_E(rot, trans);
+        const std::array<T, 2> p_i = tracker->project_circle(wx, wy, radius, fcs, distorsion, E);
+
+        // L is lower triangular and cov^-1 = L * L^T, so L^T whitens the 2D residual.
+        residual[0]= c1*(u_o-p_i[0])+c2*(v_o-p_i[1]);
+        residual[1]= c3*(v_o-p_i[1]);
+
+        return true;
+    }
+    private:
+        double radius;
+        double wx, wy;
+        double u_o, v_o;
+        double c1 = 1, c2 = 0, c3 = 1;
+        std::shared_ptr<const MomentsTracker> tracker; // shared by all residuals, read only
 };
 
 #endif

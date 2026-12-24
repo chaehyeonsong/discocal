@@ -404,7 +404,9 @@ Point MomentsTracker::project(double wx, double wy, double r,Params intrinsic, E
     if(mode ==0){
         Eigen::Matrix3d E_inv=  E.inverse();
         Eigen::Matrix3d Qn = E_inv.transpose()*Cw*E_inv;
-        dp = ne2dp(Qn,ds);
+        // same value as ne2dp(Qn,ds), computed without the eigen-decomposition (as the autodiff cost does)
+        array<double,2> dp_direct = ne2dp_direct(Qn, array<double,5>{ds[0],ds[1],ds[2],ds[3],ds[4]});
+        dp = Point(dp_direct[0], dp_direct[1]);
     }
     else if(mode == 1){
         Eigen::Matrix3d E_inv=  E.inverse();

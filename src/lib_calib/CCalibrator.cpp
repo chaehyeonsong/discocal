@@ -125,6 +125,20 @@ void Calibrator::set_inital_Es(Params params){
     
 }
 
+// Cost of one circle (2 residuals). Every circle is its own residual block because the robust loss acts
+// on each block separately.
+// mode 0: automatic differentiation (its projection has a scalar-generic form), others: numeric
+static CostFunction* make_point_cost_function(const Shape& origin, const Shape& observed, double radius, int n_d, int mode, bool use_weight, const std::shared_ptr<const MomentsTracker>& tracker){
+    if(mode == 0){
+        return new AutoDiffCostFunction<AutoDiffCalibrationFunctor,2,5,4,3,3>(
+            new AutoDiffCalibrationFunctor(origin,observed,radius,tracker,use_weight)
+        );
+    }
+    return new NumericDiffCostFunction<CalibrationFunctor,ceres::CENTRAL,2,5,4,3,3>(
+        new CalibrationFunctor(vector<Shape>{origin},vector<Shape>{observed},radius,n_d,mode,use_weight), ceres::TAKE_OWNERSHIP
+    );
+}
+
 Params Calibrator::batch_optimize(std::vector<int> sample, Params initial_params, int projection_mode, bool save_jacob, bool fix_intrinsic){
 
     // double fcs[5]={initial_params.fx, initial_params.fy, initial_params.cx, initial_params.cy, initial_params.skew};
@@ -134,17 +148,19 @@ Params Calibrator::batch_optimize(std::vector<int> sample, Params initial_params
     bool use_weight= true;
     Problem problem; 
     ceres::LossFunction* loss_function;
-    loss_function = new ceres::TrivialLoss();
+    constexpr double huber_delta = 2.5;
+    loss_function = new ceres::HuberLoss(huber_delta);
+
+    std::shared_ptr<const MomentsTracker> shared_tracker = std::make_shared<MomentsTracker>(n_d);
 
     for(int i=0;i<sample.size();i++){
         int index =sample.at(i);
-        int num_residual= targets.at(index).size()*2;
+        const vector<Shape>& target = targets.at(index);
+        for(int j=0;j<target.size();j++){
+            CostFunction* cost_function = make_point_cost_function(origin_target.at(j),target.at(j),original_r,n_d,projection_mode,use_weight,shared_tracker);
 
-        CostFunction* cost_function = new NumericDiffCostFunction<CalibrationFunctor,ceres::CENTRAL, ceres::DYNAMIC,5,4,3,3>(
-            new CalibrationFunctor(origin_target,targets[index],original_r,n_d,projection_mode,use_weight), ceres::TAKE_OWNERSHIP, num_residual
-        );
-
-        problem.AddResidualBlock(cost_function, loss_function, results.K, results.d, Es.at(index).rot.data(),Es.at(index).trans.data() );
+            problem.AddResidualBlock(cost_function, loss_function, results.K, results.d, Es.at(index).rot.data(),Es.at(index).trans.data() );
+        }
 
     }
     if(fix_intrinsic){ 
@@ -192,13 +208,12 @@ Params Calibrator::batch_optimize(std::vector<int> sample, Params initial_params
     Problem problem2; 
     for(int i=0;i<sample.size();i++){
         int index =sample.at(i);
-        int num_residual= targets.at(index).size()*2;
         use_weight =false;
-
-        CostFunction* cost_function = new NumericDiffCostFunction<CalibrationFunctor,ceres::CENTRAL, ceres::DYNAMIC, 5,4,3,3>(
-            new CalibrationFunctor(origin_target,targets[index],original_r,n_d,projection_mode,use_weight), ceres::TAKE_OWNERSHIP, num_residual
-        );
-        problem2.AddResidualBlock(cost_function, new ceres::TrivialLoss(),results.K, results.d, Es.at(index).rot.data(),Es.at(index).trans.data() );
+        const vector<Shape>& target = targets.at(index);
+        for(int j=0;j<target.size();j++){
+            CostFunction* cost_function = make_point_cost_function(origin_target.at(j),target.at(j),original_r,n_d,projection_mode,use_weight,shared_tracker);
+            problem2.AddResidualBlock(cost_function, nullptr,results.K, results.d, Es.at(index).rot.data(),Es.at(index).trans.data() );
+        }
 
     }
     problem2.Evaluate(eval_option, &cost, &residuals, &gradient, &jacobian);
@@ -514,14 +529,16 @@ void Calibrator::update_Es(Params intrinsic, int mode){
     bool use_weight= true;
     Problem problem; 
     ceres::LossFunction* loss_function;
-    loss_function = new ceres::TrivialLoss();
+    constexpr double huber_delta = 2.5;
+    loss_function = new ceres::HuberLoss(huber_delta);
+    std::shared_ptr<const MomentsTracker> shared_tracker = std::make_shared<MomentsTracker>(n_d);
     for(int i=0;i<sample.size();i++){
         int index =sample.at(i);
-        int num_residual= targets.at(index).size()*2;
-        CostFunction* cost_function = new NumericDiffCostFunction<CalibrationFunctor,ceres::CENTRAL, ceres::DYNAMIC,5,4,3,3>(
-            new CalibrationFunctor(origin_target,targets[index],original_r,n_d,mode,use_weight), ceres::TAKE_OWNERSHIP, num_residual
-        );
-        problem.AddResidualBlock(cost_function, loss_function, intrinsic.K, intrinsic.d, Es.at(index).rot.data(),Es.at(index).trans.data() );
+        const vector<Shape>& target = targets.at(index);
+        for(int j=0;j<target.size();j++){
+            CostFunction* cost_function = make_point_cost_function(origin_target.at(j),target.at(j),original_r,n_d,mode,use_weight,shared_tracker);
+            problem.AddResidualBlock(cost_function, loss_function, intrinsic.K, intrinsic.d, Es.at(index).rot.data(),Es.at(index).trans.data() );
+        }
 
     }
     problem.SetParameterBlockConstant(intrinsic.K);
