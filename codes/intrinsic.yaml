@@ -10,7 +10,7 @@ camera:
   distance: 0.09 # distance between circle centers
 
 options:
-  visualize : true # If true, you can check the detection results in real-time
+  visualize : true # If true, you can check the results and exclude images in the web browser
   evaluation: true # If true, you can check the uncertainty map indicating calibration accuracy
   save_pose : false # If true, estimated target poses are saved
   save_rpe : false # If true, reprojection error of each measurement is saved

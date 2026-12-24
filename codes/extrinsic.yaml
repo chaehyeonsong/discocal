@@ -1,6 +1,5 @@
 cameras:
   - img_dir: "image dir path for camera 1"
-    cal_intrinsic: false # If true, camera instrinsic parameter is recalurated using images in "img_dir"
     type: "circle"
     n_x: 4 
     n_y: 3
@@ -9,7 +8,7 @@ cameras:
     distance: 0.09
     detection_mode: ""
     n_d: 2
-    fx: 496.293 # Please adjust the parameters according to your camera.
+    fx: 496.293 # Please adjust the parameters according to your camera. You can estimate them with run_mono.
     fy: 496.357
     cx: 717.485
     cy: 572.079
@@ -20,7 +19,6 @@ cameras:
     d4: 0
 
   - img_dir: "image dir path for camera 2"
-    cal_intrinsic: false
     type: "circle"
     n_x: 4 
     n_y: 3
@@ -43,5 +41,6 @@ cameras:
     ... # others are same as above
 
 options:
-  save_results_path : "./"
-  visualize : true
+  results_path : "./extrinsic_result" # Folder where the results are saved
+  visualize : true # If true, you can check the results and exclude images in the web browser
+  full_optimize : false # If true, intrinsic parameters are also optimized
