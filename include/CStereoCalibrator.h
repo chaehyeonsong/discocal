@@ -37,6 +37,7 @@ class StereoCalibrator{
             vector<Params>& all_params,
             const vector<double>& all_radius,
             const vector<double>& all_n_d,
+            const vector<int>& all_modes, // projection of each camera, see MomentsTracker::project
             bool full_optimize
         );
         

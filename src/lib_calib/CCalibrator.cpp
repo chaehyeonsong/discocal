@@ -626,6 +626,7 @@ Params Calibrator::calibrate(int mode, bool save_jacob){
         writeFile<<"sfy: " << final_params.s_K[1] << "\n";
         writeFile<<"scx: " << final_params.s_K[2] << "\n";
         writeFile<<"scy: " << final_params.s_K[3] << "\n";
+        writeFile<<"sskew: " << final_params.s_K[4] << "\n";
 
         writeFile<<"sd1: " << final_params.s_d[0] << "\n";
         writeFile<<"sd2: " << final_params.s_d[1] << "\n";

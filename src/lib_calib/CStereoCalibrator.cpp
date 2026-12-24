@@ -66,9 +66,9 @@ void StereoCalibrator::calibrate(
     vector<Params>& all_params,
     const vector<double>& all_radius,
     const vector<double>& all_n_d,
+    const vector<int>& all_modes,
     bool full_optimize
 ){
-    int mode = 0; //0: moments, 2: point
     Problem problem; 
     ceres::LossFunction* loss_function; 
     bool use_weight= true;
@@ -80,6 +80,7 @@ void StereoCalibrator::calibrate(
         // Params param = all_params[camera_index];
         // double fcs[5]={param.fx, param.fy, param.cx, param.cy, param.skew};
         // double distorsion[4]={param.d[0],param.d[1],param.d[2],param.d[3]};
+        int mode = all_modes[camera_index]; //0: moments (circle), 2: point (corner)
         vector<Shape> original_targets = cal_origin_target(all_radius[camera_index]);
         
         for(int scene_index=0;scene_index<all_targets[camera_index].size();scene_index++){
@@ -100,7 +101,8 @@ void StereoCalibrator::calibrate(
         
             }
         }
-        if (!full_optimize){
+        // a camera without any usable scene has no residual, so its parameters are not in the problem
+        if (!full_optimize && problem.HasParameterBlock(all_params[camera_index].K)){
             problem.SetParameterBlockConstant(all_params[camera_index].K);
             problem.SetParameterBlockConstant(all_params[camera_index].d);
         }

@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DiscoCal review</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f6f7; --panel: #ffffff; --text: #1b1f23; --muted: #5d6670; --line: #d8dde2;
+    --accent: #0b6bcb; --accent-text: #ffffff; --warn: #a84300; --warn-bg: #fff1e6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15181b; --panel: #1f2327; --text: #e8eaed; --muted: #a0a8b1; --line: #373d44;
+      --accent: #6cb2ff; --accent-text: #0c1a29; --warn: #ffb27a; --warn-bg: #3a2616;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  header {
+    position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+    padding: 12px 24px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  h1 { font-size: 17px; margin: 0; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  #count { color: var(--muted); margin-right: auto; }
+  button { font: inherit; padding: 7px 16px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  main { padding: 20px 24px 40px; max-width: 1600px; margin: 0 auto; }
+  .note { padding: 10px 14px; margin: 0 0 16px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
+  #result { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; margin-bottom: 24px; }
+  #tables { max-width: 100%; }
+  #result .columns { display: flex; flex-wrap: wrap; gap: 20px 40px; align-items: flex-start; }
+  #result img { display: block; max-width: min(640px, 100%); border-radius: 4px; background: #fff; }
+  .table { overflow-x: auto; max-width: 100%; margin-bottom: 16px; }
+  .title { margin: 0 0 6px; color: var(--muted); }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 4px 0 4px 28px; text-align: right; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { padding-left: 0; text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  .summary { margin: 0 0 12px; overflow-wrap: anywhere; }
+  .hint { color: var(--muted); margin: 0 0 14px; }
+  #images { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+  #images.stereo { grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--cameras) * 250px)), 1fr)); }
+  .scene { border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .scene h2 { display: flex; justify-content: space-between; font-size: 15px; margin-bottom: 10px; }
+  .scene h2 span { color: var(--warn); font-weight: 500; }
+  .scene .views { display: grid; grid-template-columns: repeat(var(--cameras), minmax(0, 1fr)); gap: 12px; }
+  .camera { padding: 8px 12px 0; color: var(--muted); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .card .view { display: block; width: 100%; padding: 0; border: 0; border-radius: 0; cursor: zoom-in; background: #000; }
+  .card img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; }
+  .card.off img { opacity: .35; }
+  .card label, .card .failed { display: flex; gap: 8px; align-items: center; padding: 9px 12px; }
+  .card label { cursor: pointer; }
+  .card input { width: 17px; height: 17px; margin: 0; flex: none; accent-color: var(--accent); }
+  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .failed { color: var(--warn); justify-content: space-between; }
+  .card .failed span:last-child { flex: none; }
+  dialog { padding: 0; border: 0; border-radius: 8px; max-width: 96vw; max-height: 96vh; background: var(--panel); color: var(--text); }
+  dialog::backdrop { background: rgb(0 0 0 / .7); }
+  dialog img { display: block; max-width: 96vw; max-height: calc(96vh - 52px); }
+  dialog div { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+  dialog .name { margin-right: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>DiscoCal</h1>
+  <span id="count" role="status">Loading…</span>
+  <button id="calibrate" class="primary" disabled>Calibrate</button>
+  <button id="finish">Finish</button>
+</header>
+<main>
+  <p id="error" class="note" role="alert" hidden></p>
+  <section id="result" hidden>
+    <h2>Calibration result</h2>
+    <p id="outdated" class="note" hidden>The image selection has changed since this result. Press Calibrate to update it.</p>
+    <p id="summary" class="summary"></p>
+    <div class="columns">
+      <div id="tables"></div>
+      <div>
+        <p id="mapstatus" class="hint" role="status" hidden>Computing the uncertainty map…</p>
+        <img id="map" alt="Calibration uncertainty per pixel" hidden>
+      </div>
+    </div>
+  </section>
+  <section id="review">
+    <p id="scenehint" class="hint" hidden>The relative pose is estimated from the scenes that are selected for camera0 and another camera. Images are paired by their order in the folders.</p>
+    <p class="hint">Uncheck images whose circles or corners are detected wrongly. Click an image to enlarge it.</p>
+    <div id="images"></div>
+  </section>
+</main>
+<dialog id="zoom" aria-label="Enlarged image">
+  <div><span class="name" id="zoomname"></span><button id="prev">Previous</button><button id="next">Next</button><button id="close">Close</button></div>
+  <img id="zoomimg" alt="">
+</dialog>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const excluded = new Set();
+const scenes = [];  // stereo: {images: one per camera, note: element shown if the scene is not used}
+let state = null, busy = false, lastRun = null, zoomed = 0;
+
+async function post(path, data) {
+  let response;
+  try {
+    response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data || {}) });
+  } catch (e) {
+    throw new Error("DiscoCal is not running anymore. Start it again and reload this page.");
+  }
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error);
+  return body;
+}
+
+function showError(message) {
+  $("error").textContent = message || "";
+  $("error").hidden = !message;
+}
+
+const isUsed = image => image.detected && !excluded.has(image.id);
+
+// what is selected, and whether that is enough to calibrate
+function check() {
+  const used = state.images.filter(isUsed);
+  if (state.kind === "mono") {
+    const enough = used.length >= state.min_images;
+    return { enough, text: `${used.length} of ${state.images.length} images selected` + (enough ? "" : ` (at least ${state.min_images} needed)`) };
+  }
+  let count = 0;
+  for (const scene of scenes) {
+    const usable = isUsed(scene.images[0]) && scene.images.slice(1).some(isUsed);
+    scene.note.hidden = usable;
+    count += usable;
+  }
+  return { enough: count > 0, text: `${count} of ${scenes.length} scenes selected` + (count ? "" : " (at least 1 needed)") };
+}
+
+const selection = () => [...excluded].sort((a, b) => a - b).join();
+
+function refresh() {
+  const { enough, text } = check();
+  $("count").textContent = text;
+  $("calibrate").disabled = busy || !enough;
+  $("calibrate").textContent = busy ? "Calibrating…" : "Calibrate";
+  $("outdated").hidden = lastRun === null || lastRun === selection();
+}
+
+function element(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function addScene(images) {
+  const scene = element("section", "scene"), title = element("h2", "", `Scene ${images[0].scene}`);
+  const note = element("span", "", "Not used"), views = element("div", "views");
+  title.append(note);
+  scene.append(title, views);
+  scenes.push({ images, note });
+  images.forEach(image => addCard(image, views));
+  $("images").append(scene);
+}
+
+function addCard(image, parent) {
+  const card = document.createElement("div");
+  card.className = "card" + (image.detected ? "" : " off");
+  const view = document.createElement("button");
+  view.className = "view";
+  const camera = image.camera === undefined ? "" : state.cameras[image.camera];
+  view.setAttribute("aria-label", `Enlarge ${camera} ${image.name}`);
+  view.onclick = () => zoom(image.id);
+  const img = document.createElement("img");
+  img.loading = "lazy"; img.alt = ""; img.src = "/thumbnail/" + image.id;
+  view.append(img);
+  const name = document.createElement("span");
+  name.className = "name"; name.textContent = name.title = image.name;
+  let row;
+  if (image.detected) {
+    row = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.checked = true;
+    box.onchange = () => {
+      box.checked ? excluded.delete(image.id) : excluded.add(image.id);
+      card.classList.toggle("off", !box.checked);
+      refresh();
+    };
+    row.append(box, name);
+  } else {
+    row = document.createElement("div");
+    row.className = "failed";
+    const text = document.createElement("span");
+    text.textContent = "Not detected";
+    row.append(name, text);
+  }
+  card.append(view);
+  if (camera) card.append(element("div", "camera name", camera));
+  card.append(row);
+  parent.append(card);
+}
+
+function zoom(id) {
+  zoomed = (id + state.images.length) % state.images.length;
+  $("zoomimg").src = "/image/" + zoomed;
+  const { name, camera } = state.images[zoomed];
+  $("zoomname").textContent = camera === undefined ? name : `${state.cameras[camera]}: ${name}`;
+  if (!$("zoom").open) $("zoom").showModal();
+}
+
+function addTable({ title, columns, rows }) {
+  const table = document.createElement("table"), wrapper = element("div", "table");
+  if (title) {
+    table.setAttribute("aria-label", title);
+    $("tables").append(element("p", "title", title));
+  }
+  const head = table.createTHead().insertRow();
+  columns.forEach(text => head.append(element("th", "", text)));
+  const body = table.createTBody();
+  for (const cells of rows) {
+    const row = body.insertRow();
+    cells.forEach(text => row.append(element("td", "", text)));
+  }
+  wrapper.append(table);
+  $("tables").append(wrapper);
+}
+
+function showResult(result) {
+  $("summary").textContent = result.summary;
+  $("tables").replaceChildren();
+  result.tables.forEach(addTable);
+  $("result").hidden = false;
+  $("result").scrollIntoView({ block: "center" });
+}
+
+$("calibrate").onclick = async () => {
+  busy = true; showError(); refresh();
+  const run = selection();
+  try {
+    const result = await post("/api/calibrate", { excluded: [...excluded] });
+    lastRun = run;
+    $("map").hidden = true;
+    $("mapstatus").hidden = !state.evaluation;
+    showResult(result);
+    if (state.evaluation) {
+      await post("/api/evaluate");
+      $("map").src = "/uncertainty.png?" + Date.now();
+      $("map").hidden = false;
+    }
+  } catch (e) { showError(e.message); }
+  $("mapstatus").hidden = true;
+  busy = false; refresh();
+};
+
+$("finish").onclick = async () => {
+  if (lastRun === null && !$("finish").dataset.confirmed) {
+    $("finish").dataset.confirmed = "1";
+    return showError("Nothing has been calibrated yet. Press Finish again to quit without a result.");
+  }
+  try {
+    await post("/api/finish");
+    showError();
+    $("review").hidden = $("calibrate").hidden = $("finish").hidden = true;
+    $("count").textContent = "Finished. You can close this tab.";
+  } catch (e) { showError(e.message); }
+};
+
+$("prev").onclick = () => zoom(zoomed - 1);
+$("next").onclick = () => zoom(zoomed + 1);
+$("close").onclick = () => $("zoom").close();
+$("zoom").onclick = e => { if (e.target === $("zoom")) $("zoom").close(); };
+$("zoom").onkeydown = e => {
+  if (e.key === "ArrowLeft") zoom(zoomed - 1);
+  if (e.key === "ArrowRight") zoom(zoomed + 1);
+};
+
+fetch("/api/state").then(r => r.json()).then(s => {
+  state = s;
+  if (state.kind === "stereo") {
+    $("images").className = "stereo";
+    $("images").style.setProperty("--cameras", state.cameras.length);
+    $("scenehint").hidden = false;
+    for (let i = 0; i < state.images.length; i += state.cameras.length) addScene(state.images.slice(i, i + state.cameras.length));
+  } else {
+    state.images.forEach(image => addCard(image, $("images")));
+  }
+  refresh();
+}).catch(() => showError("Could not load the detections. Reload the page to try again."));
+</script>
+</body>
+</html>

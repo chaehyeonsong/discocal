@@ -90,6 +90,8 @@ After build, runfiles will be created in discocal folder. **You Don't have to ad
 	sudo chmod +x run_stereo && ./run_stereo [config_path]
 	```
 
+With `visualize: true`, the detections are shown in your web browser (`http://localhost:8765`). Uncheck images with wrong detections, press **Calibrate**, and press **Finish** when you are done. On a remote machine, forward the port first: `ssh -L 8765:localhost:8765 [host]`. Use `--port` to change the port, and `--host 0.0.0.0` inside a docker container.
+
 You can download sample images in [here](https://www.dropbox.com/scl/fo/mdy8xivja5wfwrjpculb3/ALXiShefmtTgfacgkOm7Zcw?rlkey=0ndgwesufd22f7i0mcfrtl8uo&st=s99ke8pt&dl=0)
 
 <!-- # Applications

@@ -1,5 +1,5 @@
 #include "CTargetDetector.h"
-TargetDetector::TargetDetector(int n_x, int n_y, bool _is_asymmetric, bool draw){
+TargetDetector::TargetDetector(int n_x, int n_y, bool _is_asymmetric){
     this->n_x = n_x;    
     this->n_y = n_y;
     this->numerical_stable = 1e-8;
@@ -12,7 +12,6 @@ TargetDetector::TargetDetector(int n_x, int n_y, bool _is_asymmetric, bool draw)
     this->eccentricity_threshold = 0.9; //default 0.9
     this->distance_threshold = 10; // minimum pixels between two circles
 
-    this->draw=draw; 
     this->drawing_scale= 1;
 
     for(int i=0; i<(max(n_x,n_y)+4)/5;i++){
@@ -88,9 +87,6 @@ void TargetDetector::update_autocorrelation(cv::Mat &src, vector<Shape>& control
 }
 
 pair<bool,vector<Shape>> TargetDetector::detect(cv::Mat& img, string type){
-    if(this->draw){
-        this->drawing_scale = 1000.0/max(img.rows, img.cols);
-    }
     bool ret;
     vector<Shape> control_shapes;
     pair<bool,vector<Shape>> final_result;
@@ -100,10 +96,8 @@ pair<bool,vector<Shape>> TargetDetector::detect(cv::Mat& img, string type){
         // 순서 : y 높은순 ->  x 높은순
         vector<cv::Point2f> corners;
         ret = cv::findChessboardCorners(img,cv::Size(n_x,n_y), corners); //flag????
-        if(draw&&ret){
-            output_img = bgr_img;
-            cv::drawChessboardCorners(output_img, cv::Size(n_x,n_y),corners,ret);
-        }
+        output_img = bgr_img; // also needed without a window: save_result() writes it
+        if(ret) cv::drawChessboardCorners(output_img, cv::Size(n_x,n_y),corners,ret);
         reverse(corners.begin(), corners.end());
         for(int i=0; i<corners.size();i++) control_shapes.push_back(Shape(corners[i].x,corners[i].y,0));
         update_autocorrelation(img, control_shapes);
@@ -113,7 +107,7 @@ pair<bool,vector<Shape>> TargetDetector::detect(cv::Mat& img, string type){
         int output_row = img.rows*this->drawing_scale;
         cv::resize(bgr_img, output_img, cv::Size(output_col, output_row));
         
-        ret= detect_circles(img, output_img,control_shapes, draw);
+        ret= detect_circles(img, output_img,control_shapes);
     }
     else{
         throw WrongTypeException();
@@ -162,31 +156,8 @@ void TargetDetector::visualize_result(cv::Mat& img_output, pair<bool,vector<Shap
     float left = img_output.cols*0.05;
     double fontscale = 1.2;
     int thickness = 3;
-    if(this->draw){
-        if(result.first) cv::putText(img_output,"save: 1, ignore: 0, quit_visualize: q",cv::Point2f(left,bottom),0,fontscale,cv::Scalar(0,0,255),thickness);
-        else cv::putText(img_output,"detection fail, press any key",cv::Point2f(left,bottom),0,fontscale,cv::Scalar(0,0,255),thickness);
-        this->detection_result = img_output;
-
-        cv::imshow("input_image",img_output);
-        printf("Interact with the visualization window\n");
-        char key = cv::waitKey(0);
-        
-        if(key != '0' && key!='1' && key!='q'){
-            printf("wrong commend is detected\n");
-            key = cv::waitKey(0);
-        }
-        cv::destroyAllWindows();
-        if(key == '0'){
-            result.first = false;
-        }
-        if(key == 'q'){
-            this->draw = false;
-        }
-    }
-    else{
-        if(!result.first) cv::putText(img_output,"detection fail",cv::Point2f(left,bottom),0,fontscale,cv::Scalar(0,0,255),thickness);
-        this->detection_result = img_output;
-    }
+    if(!result.first) cv::putText(img_output,"detection fail",cv::Point2f(left,bottom),0,fontscale,cv::Scalar(0,0,255),thickness);
+    this->detection_result = img_output;
 }
 
 

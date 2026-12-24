@@ -20,8 +20,14 @@
 #include "CTargetDetector.h"
 #include "utils.h"
 
+#include <memory>
+#include <set>
+
 using namespace std;
 
+// Two steps, so that detections can be reviewed in between (see src/python/review.py):
+//   detect()    : find the control points of every image in img_dir
+//   calibrate() : calibrate with the detected images, except the excluded ones. Can be called repeatedly.
 class MonoCalibration{
 public:
     MonoCalibration(){};
@@ -30,37 +36,56 @@ public:
     // template <typename T>
     // vector<T> split(string str, char Delimiter);
     void mono_calibration(YAML::Node node);
+
+    void detect(YAML::Node node);
+    void calibrate(const vector<int>& excluded = {});
+    const vector<ImageDetection>& get_detections() const { return detections; }
+    const string& get_results_path() const { return results_path; }
+
+private:
+    YAML::Node camera_node;
+    string type, results_path;
+    int n_x, n_y, n_d;
+    double r, distance;
+    bool is_asymmetric, save_pose, save_rpe, evaluation, fix_intrinsic;
+    int width = 0, height = 0;
+    vector<ImageDetection> detections;
+    vector<vector<Shape>> targets;  // control points of each image, empty if the detection failed
 };
 
 
 void MonoCalibration::mono_calibration(YAML::Node node){
+    detect(node);
+    calibrate();
+}
+
+
+void MonoCalibration::detect(YAML::Node node){
     // argparsing
 
-    YAML::Node camera_node = node["camera"];
+    camera_node.reset(node["camera"]);
     string img_dir = camera_node["img_dir"].as<string>();
     if(img_dir.back()!='/') img_dir = img_dir+"/";
-    int n_d = camera_node["n_d"].as<int>();
+    n_d = camera_node["n_d"].as<int>();
     string detection_mode = camera_node["detection_mode"].as<string>();
 
-    int n_x = camera_node["n_x"].as<int>();
-    int n_y = camera_node["n_y"].as<int>();
-    string type = camera_node["type"].as<string>();
-    double r = camera_node["radius"].as<double>();
-    double distance = camera_node["distance"].as<double>();
-    bool is_asymmetric= false;
+    n_x = camera_node["n_x"].as<int>();
+    n_y = camera_node["n_y"].as<int>();
+    type = camera_node["type"].as<string>();
+    r = camera_node["radius"].as<double>();
+    distance = camera_node["distance"].as<double>();
+    is_asymmetric= false;
     if(camera_node["asymmetric"])is_asymmetric= camera_node["asymmetric"].as<bool>();
 
 
     YAML::Node option_node =node["options"];
-    bool visualize = false;
-    if(option_node["visualize"]) visualize= option_node["visualize"].as<bool>();
-    bool save_pose = false;
+    save_pose = false;
     if( option_node["save_pose"]) save_pose = option_node["save_pose"].as<bool>();
-    bool save_rpe= false;
+    save_rpe= false;
     if(option_node["save_rpe"]) save_rpe= option_node["save_rpe"].as<bool>();
-    bool evaluation= false;
+    evaluation= false;
     if(option_node["evaluation"]) evaluation= option_node["evaluation"].as<bool>();
-    bool fix_intrinsic= false;
+    fix_intrinsic= false;
     if(option_node["fix_intrinsic"])fix_intrinsic= option_node["fix_intrinsic"].as<bool>();
 
     // end parsing
@@ -83,13 +108,13 @@ void MonoCalibration::mono_calibration(YAML::Node node){
         throw LackOfImageError();
     }
 
-    string results_path = img_dir+"calibration_results/";
+    results_path = img_dir+"calibration_results/";
     mkdir(results_path);
 
-    TargetDetector detector(n_x, n_y,is_asymmetric,visualize);
+    TargetDetector detector(n_x, n_y,is_asymmetric);
     Target result;
-    int count=0;
-    Calibrator calibrator = Calibrator(n_x,n_y,is_asymmetric,n_d,r,distance,max_scene,results_path);
+    detections.clear();
+    targets.clear();
 
     // vector<int> success_img_list;
     vector<int> fail_img_list;
@@ -97,12 +122,7 @@ void MonoCalibration::mono_calibration(YAML::Node node){
 	double begin, end;
     gettimeofday(&tv, NULL);
 	begin = (tv.tv_sec) * 1000 + (tv.tv_usec) / 1000 ;
-    const int LEN = 20;
-    const char bar = '=';
-    const char blank = ' ';
-    bool need_init = true;
     for(int i=0; i<imgs.size();i++){
-        if(calibrator.get_num_scene()==max_scene) break;
         print_process(i+1,max_scene,"Detecting image: ");
         string path = imgs[i];
         // img = cv::imread(path, cv::IMREAD_GRAYSCALE);
@@ -112,20 +132,16 @@ void MonoCalibration::mono_calibration(YAML::Node node){
         if(gray_img.rows == 0){
             throw exception();
         }
-        if(need_init) {
-            calibrator.set_image_size(gray_img.cols, gray_img.rows);
-            need_init=false;
+        if(i==0) {
+            width = gray_img.cols;
+            height = gray_img.rows;
         }
-        if(visualize) cout<<"start detect: "<<path<<endl;
         result = detector.detect(gray_img, type);
-        detector.save_result(results_path+std::to_string(i)+".png");
-        if(result.first){
-            calibrator.inputTarget(result.second);
-        }
-        else{
-            if(visualize) cout<<path<<": detection failed"<<endl;
-            fail_img_list.push_back(i);
-        }
+        string result_path = results_path+std::to_string(i)+".png";
+        detector.save_result(result_path);
+        detections.push_back(ImageDetection{path, result_path, result.first});
+        targets.push_back(result.first ? result.second : vector<Shape>());
+        if(!result.first) fail_img_list.push_back(i);
 
     }
 
@@ -139,7 +155,17 @@ void MonoCalibration::mono_calibration(YAML::Node node){
     printf("], Runtime: %.2fs\n", duration);
 
     cout << "Detection results are saved at: "+results_path<<endl;
-    
+}
+
+
+void MonoCalibration::calibrate(const vector<int>& excluded){
+    const set<int> excluded_set(excluded.begin(), excluded.end());
+    Calibrator calibrator = Calibrator(n_x,n_y,is_asymmetric,n_d,r,distance,targets.size(),results_path);
+    calibrator.set_image_size(width, height);
+    for(int i=0; i<targets.size();i++){
+        if(detections[i].detected && excluded_set.count(i)==0) calibrator.inputTarget(targets[i]);
+    }
+
     Params final_params;
 
     // 0: moment, 1: conic, 2: point, 4: numerical, 5: iterative

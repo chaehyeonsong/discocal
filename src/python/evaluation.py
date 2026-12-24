@@ -1,4 +1,6 @@
 import numpy as np
+import matplotlib
+matplotlib.use("Agg")  # only saves files: no display or GUI library is needed
 from matplotlib import pyplot as plt
 from matplotlib.patches import Ellipse
 from scipy.interpolate import LinearNDInterpolator
@@ -145,7 +147,7 @@ def cov_geo(cov):
     return axis, angle
 
 
-def evaluate(params, visualize : bool):
+def evaluate(params):
     width = params['width']
     height = params['height']
     params['n_sample']=25
@@ -206,13 +208,5 @@ def evaluate(params, visualize : bool):
     img_name = "calibration_uncertainty"
     img_save_path = params["results_dir"]+img_name+".png"
     fig.savefig(img_save_path,bbox_inches='tight', pad_inches=0.1)
-
-    if visualize:
-        output_img = cv2.imread(img_save_path)
-        cv2.imshow(img_name,output_img)
-        print("Press any key to close the window")
-        key = cv2.waitKey(0)
-        cv2.destroyAllWindows()
-
-    
-
+    plt.close(fig)
+    return img_save_path

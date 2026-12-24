@@ -27,9 +27,16 @@ class WrongTypeException: public std::exception{
         }
 };
 
+// detection result of one image
+struct ImageDetection{
+    string image_path;
+    string result_path;  // image with the detected control points drawn on it
+    bool detected;
+};
+
 class TargetDetector{
     public:
-        TargetDetector(int n_x, int n_y, bool _is_asymmetric, bool draw = true);
+        TargetDetector(int n_x, int n_y, bool _is_asymmetric);
         Target detect(cv::Mat& img, string type);
         static cv::Mat preprocessing(cv::Mat img, string detection_mode);
         static cv::Mat translation_blur(const cv::Mat &img, double trans);
@@ -38,7 +45,6 @@ class TargetDetector{
 
     private:
         double numerical_stable;
-        bool draw;
         bool is_asymmetric;
         cv::Mat detection_result;
         int n_x, n_y;

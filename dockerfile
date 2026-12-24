@@ -21,7 +21,6 @@ RUN apt-get update \
 	libopencv-dev\
 	python3-dev\
 	python3-pip \
-	python3-opencv\
 	&& rm -rf /var/lib/apt/lists/*
 
 # Install Ceres Solver
@@ -45,7 +44,8 @@ RUN rm -rf /tmp/*
 
 #-----------------------------------------------------------
 
-RUN pip3 install pyinstaller scipy matplotlib pyyaml
+# headless: OpenCV without its GTK window module
+RUN pip3 install pyinstaller scipy matplotlib pyyaml opencv-python-headless==4.10.0.84
 # 5) 프로젝트 복사 및 빌드
 WORKDIR /app
 COPY . .

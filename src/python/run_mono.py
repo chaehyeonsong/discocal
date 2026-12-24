@@ -2,6 +2,7 @@ import argparse
 import pydiscocal
 import yaml
 from evaluation import evaluate
+import review
 
 def main():
     parser = argparse.ArgumentParser(
@@ -11,14 +12,20 @@ def main():
         "config_path",
         help="Path to the YAML configuration file"
     )
+    review.add_arguments(parser)
     args = parser.parse_args()
-
-    # 실제 calibration 호출
-    pydiscocal.mono_calibration(args.config_path)
-    
 
     with open(args.config_path, 'r') as f:
         cal_params = yaml.full_load(f)
+
+    if cal_params["options"].get("visualize", False):
+        calibration = pydiscocal.MonoCalibration()
+        calibration.detect(args.config_path)
+        review.serve(review.MonoReview(calibration, cal_params, evaluate), args.host, args.port)
+        return
+
+    # 실제 calibration 호출
+    pydiscocal.mono_calibration(args.config_path)
 
     if cal_params["options"]["evaluation"]:
         print("Start evaluation ...")
@@ -31,7 +38,7 @@ def main():
         with open(results_dir+"intrinsic_parameters.yaml", 'r') as f:
             params = yaml.full_load(f)
 
-        evaluate(params, cal_params["options"]["visualize"])
+        evaluate(params)
 
         print("End evaluation ...")
 

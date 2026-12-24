@@ -11,7 +11,8 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(OpenCV REQUIRED)
+# only the modules in use: highgui would pull in GTK, which breaks the packaged runfiles on other systems
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs calib3d features2d flann)
 find_package(yaml-cpp REQUIRED)
 add_subdirectory(src/lib_calib)
 add_subdirectory(src/lib_detect)
