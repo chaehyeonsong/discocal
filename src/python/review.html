@@ -36,9 +36,14 @@
   #result { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; margin-bottom: 24px; }
   #tables { max-width: 100%; }
   #result .columns { display: flex; flex-wrap: wrap; gap: 20px 40px; align-items: flex-start; }
-  #result img { display: block; max-width: min(640px, 100%); border-radius: 4px; background: #fff; }
+  #result img { display: block; max-width: min(720px, 100%); border-radius: 4px; background: #fff; }
   .table { overflow-x: auto; max-width: 100%; margin-bottom: 16px; }
   .title { margin: 0 0 6px; color: var(--muted); }
+  #mapview { flex: 1 1 360px; min-width: 0; max-width: 720px; }
+  #mapview .title { margin-top: 0; }
+  #legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; color: var(--muted); }
+  #legend .dot { width: 11px; height: 11px; border-radius: 50%; background: #1f77b4; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); }
+  #outside { margin: 10px 0 0; }
   table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
   th, td { padding: 4px 0 4px 28px; text-align: right; border-bottom: 1px solid var(--line); }
   th:first-child, td:first-child { padding-left: 0; text-align: left; }
@@ -86,7 +91,12 @@
       <div id="tables"></div>
       <div>
         <p id="mapstatus" class="hint" role="status" hidden>Computing the uncertainty map…</p>
-        <img id="map" alt="Calibration uncertainty per pixel" hidden>
+        <div id="mapview" hidden>
+          <p class="title">Calibration uncertainty per pixel</p>
+          <img id="map" alt="Calibration uncertainty per pixel">
+          <div id="legend"><span class="dot"></span><span>Measurements</span></div>
+          <p id="outside" class="note" hidden></p>
+        </div>
       </div>
     </div>
   </section>
@@ -245,13 +255,16 @@ $("calibrate").onclick = async () => {
   try {
     const result = await post("/api/calibrate", { excluded: [...excluded] });
     lastRun = run;
-    $("map").hidden = true;
+    $("mapview").hidden = true;
     $("mapstatus").hidden = !state.evaluation;
     showResult(result);
     if (state.evaluation) {
-      await post("/api/evaluate");
+      const map = await post("/api/evaluate");
+      $("outside").hidden = map.outside === 0;
+      $("outside").textContent = `The gray area (${Math.max(map.outside * 100, 0.1).toFixed(1)}% of the image) is outside of the estimated distortion model.`
+        + (map.n_d < 4 ? " Try a larger n_d in the config file." : "");
       $("map").src = "/uncertainty.png?" + Date.now();
-      $("map").hidden = false;
+      $("mapview").hidden = false;
     }
   } catch (e) { showError(e.message); }
   $("mapstatus").hidden = true;

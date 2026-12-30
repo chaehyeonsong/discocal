@@ -109,9 +109,10 @@ class MonoReview(Review):
             if not (self.evaluation and self.calibrated):
                 return super().evaluate()
             print("Start evaluation ...", flush=True)
-            self.map_path = self.evaluate_params(self._read_params())
+            result = self.evaluate_params(self._read_params())
+            self.map_path = result.pop("path")
             print("End evaluation ...", flush=True)
-            return {}
+            return result
 
 
 class StereoReview(Review):

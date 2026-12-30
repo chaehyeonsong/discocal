@@ -1,9 +1,4 @@
 import numpy as np
-import matplotlib
-matplotlib.use("Agg")  # only saves files: no display or GUI library is needed
-from matplotlib import pyplot as plt
-from matplotlib.patches import Ellipse
-from scipy.interpolate import LinearNDInterpolator
 import cv2
 
 
@@ -28,19 +23,11 @@ def read_matrix(data_path, ignore_cols=[],has_header=False):
 
     return data
 
-def gpr(params,ignore_scenes=[], measure_unc=True, n_samples=None):
+def parameter_covariance(params,ignore_scenes=[], measure_unc=True):
+    """Measured points and the covariance of (fx, fy, cx, cy, skew, d1, ..., d_nd)"""
     root_dir = params['results_dir']
 
     n_d =params['n_d']
-    fx = params['fx']
-    fy = params['fy']
-    cx = params['cx']
-    cy = params['cy']
-    skew =  params['skew']
-    d1 = params['d1']
-    d2 = params['d2']
-    d3 =  params['d3']
-
     measurements = read_matrix(root_dir+"measurements.txt",has_header=True)
     Jacob_original = read_matrix(root_dir+"jacob.txt")
     mask =np.ones(measurements.shape[0])>0
@@ -65,67 +52,67 @@ def gpr(params,ignore_scenes=[], measure_unc=True, n_samples=None):
         Cov_Y[2*i+1,2*i+1]= Cov_y[i,2]
 
     param_range = 5+n_d
-    s_range= params['width']/params['fx']/2*pow(1-params['d1'],2)
-    if n_samples is None:
-        n_samples = int(s_range*20)
-    xs = np.linspace(-s_range,s_range,n_samples)
-    ys = np.linspace(-s_range,s_range,n_samples)
-    xv, yv = np.meshgrid(xs,ys)
-    xyd = np.stack([xv.flatten(), yv.flatten()]).T
-
-    camera_matrix = np.identity(3)
-    dist_coeff = np.array([d1, d2, 0, 0, d3])
-    xyn= cv2.undistortPoints(xyd, camera_matrix, dist_coeff, None).squeeze()
-    X_test =[]
-    X_test_d = []
-    for i in range(len(xyn)):
-        xn, yn = xyn[i]
-        s1 = xn*xn+yn*yn+0.0
-        s2 = s1*s1
-        s3 = s2*s1
-        k = 1 + d1*s1+d2*s2+d3*s3
-        xd= k*xn
-        yd = k*yn
-        error = (xd-xyd[i,0])**2+(yd-xyd[i,1])**2
-        if error<0.01:
-            X_test.append([xn,yn])
-            X_test_d.append([fx*xyd[i,0]+skew*xyd[i,1]+cx, fy*xyd[i,1]+cy])
-
-    X_test = np.array(X_test,dtype=np.float64)
-    X_test_d = np.array(X_test_d,dtype=np.float64)
-
-
-    n_data = X_test.shape[0]
-    Jacob_test  = np.zeros([n_data*2,8],dtype=np.float64)
-    mean_prediction = []
-    for i in range(n_data):
-        xn, yn = X_test[i]
-        s1 = xn*xn+yn*yn+0.0
-        s2 = s1*s1
-        s3 = s2*s1
-        k = 1 + d1*s1+d2*s2+d3*s3
-        temp_u = fx*xn+skew*yn
-        temp_v = fy*yn
-        Jacob_test[2*i] = np.array([k*xn, 0, 1, 0 , k*yn, s1*temp_u, s2*temp_u, s3*temp_u])
-        Jacob_test[2*i+1] = np.array([0 , k*yn, 0, 1 , 0, s1*temp_v, s2*temp_v, s3*temp_v])
-        mean_prediction.append([fx*k*xn+skew*k*yn+cx, fy*k*yn+cy])
-
-    mean_prediction = np.array(mean_prediction,dtype=np.float64)
-
-    # X = Jacob_train[:,:param_range]
     X = Jacob_train
-    x = Jacob_test[:,:param_range]
     info_m = np.linalg.inv(Cov_Y)
     if measure_unc:
         A_info = X.T@info_m@X
     else:
         A_info = X.T@X
 
-    A_info = A_info
     A_inv = np.linalg.inv(A_info)[:param_range,:param_range]
-    var_prediction = x@A_inv@x.T
+    return Y_train, A_inv
 
-    return Y_train, mean_prediction, var_prediction, A_inv, A_info
+
+def undistortion_table(d, max_distorted):
+    """Samples (distorted radius, undistorted radius) of r_d = r*(1 + d1*r^2 + d2*r^4 + ...).
+
+    The table ends where r_d stops increasing: the distortion model has no solution beyond that radius.
+    """
+    r_max = 2*max_distorted
+    while True:
+        r = np.linspace(0, r_max, 100001)
+        r_d = r*(1+sum(d_i*r**(2*i+2) for i, d_i in enumerate(d)))
+        folded = np.flatnonzero(np.diff(r_d)<=0)
+        if len(folded)>0:
+            return r_d[:folded[0]+1], r[:folded[0]+1]
+        if r_d[-1]>=max_distorted or r_max>1e3:
+            return r_d, r
+        r_max *= 2
+
+
+def uncertainty_map(params, A_inv):
+    """Uncertainty of every pixel, nan where the distortion model is not defined"""
+    width, height = params['width'], params['height']
+    fx, fy, cx, cy, skew = (params[name] for name in ('fx','fy','cx','cy','skew'))
+    d = [params[f'd{i+1}'] for i in range(params['n_d'])]
+    L = np.linalg.cholesky(A_inv)
+
+    def normalize(u, v):
+        y = (v-cy)/fy
+        return (u-cx-skew*y)/fx, y
+
+    corners = normalize(np.array([0,width-1,0,width-1.0]), np.array([0,0,height-1.0,height-1]))
+    table_d, table_r = undistortion_table(d, np.hypot(*corners).max())
+
+    Z = np.full([height,width], np.nan)
+    u = np.arange(width, dtype=np.float64)
+    for v in range(height):
+        xd, yd = normalize(u, np.full(width, float(v)))
+        r_d = np.hypot(xd, yd)
+        valid = r_d<=table_d[-1]
+        if not np.any(valid):
+            continue
+        xd, yd, r_d = xd[valid], yd[valid], r_d[valid]
+        s = np.interp(r_d, table_d, table_r)**2
+        k = 1+sum(d_i*s**(i+1) for i, d_i in enumerate(d))
+        zero, one = np.zeros_like(xd), np.ones_like(xd)
+        # derivative of the pixel (u,v) with respect to (fx, fy, cx, cy, skew, d1, ..., d_nd); k*x_n = x_d
+        temp_u, temp_v = (fx*xd+skew*yd)/k, fy*yd/k
+        J_u = np.stack([xd, zero, one, zero, yd]+[s**(i+1)*temp_u for i in range(len(d))], axis=1)
+        J_v = np.stack([zero, yd, zero, one, zero]+[s**(i+1)*temp_v for i in range(len(d))], axis=1)
+        trace = np.sum((J_u@L)**2, axis=1)+np.sum((J_v@L)**2, axis=1)
+        Z[v,valid] = 2*np.sqrt(trace/2) # same as cov2unc()
+    return Z
 
 def cov2unc(cov):
     unc = 2*np.sqrt(np.trace(cov)/2)
@@ -147,66 +134,59 @@ def cov_geo(cov):
     return axis, angle
 
 
+def draw_map(Z, vmax, points):
+    """Color image with the resolution of Z. Gray: outside of the distortion model"""
+    outside = np.isnan(Z)
+    gray = np.clip(np.where(outside,0,Z)/vmax*255, 0, 255).astype(np.uint8)
+    img = cv2.applyColorMap(gray, cv2.COLORMAP_VIRIDIS)
+    img[outside] = (190,190,190)
+    radius = max(2, round(max(Z.shape)/300))
+    for x, y in points:
+        center = (int(round(x)), int(round(y)))
+        cv2.circle(img, center, radius+max(1,radius//3), (255,255,255), -1, cv2.LINE_AA)
+        cv2.circle(img, center, radius, (180,119,31), -1, cv2.LINE_AA)
+    return img
+
+
+def add_colorbar(img, vmax, clipped):
+    """Attach a color scale to the right of the map. The map itself is not resized."""
+    height, width = img.shape[:2]
+    font, scale = cv2.FONT_HERSHEY_SIMPLEX, max(0.4, width/1150)
+    thickness = max(1, round(scale*1.5))
+    labels = [f"{vmax*i/4:.2f} px" for i in range(5)]
+    if clipped:
+        labels[-1] = f"{vmax:.2f}+ px" # larger values have the same color
+    sizes = [cv2.getTextSize(label, font, scale, thickness)[0] for label in labels]
+    text_w, text_h = max(w for w, _ in sizes), max(h for _, h in sizes)
+
+    gap, bar_w, tick = text_h, round(text_h*1.5), max(3, text_h//2)
+    top, bottom = text_h, height-1-text_h
+    x0 = gap
+    x1 = x0+bar_w
+    panel = np.full([height, x1+tick+gap//2+text_w+gap, 3], 255, np.uint8)
+    values = np.linspace(255, 0, bottom-top+1).round().astype(np.uint8)
+    panel[top:bottom+1, x0:x1] = cv2.applyColorMap(values.reshape(-1,1), cv2.COLORMAP_VIRIDIS)
+    for i, label in enumerate(labels):
+        y = round(bottom-(bottom-top)*i/4)
+        cv2.line(panel, (x1,y), (x1+tick,y), (0,0,0), thickness)
+        cv2.putText(panel, label, (x1+tick+gap//2, y+text_h//2), font, scale, (0,0,0), thickness, cv2.LINE_AA)
+    return np.hstack([img, panel])
+
+
 def evaluate(params):
-    width = params['width']
-    height = params['height']
-    params['n_sample']=25
+    """Save the uncertainty map. Returns its path and the ratio of the area outside of the distortion model"""
+    measurements, A_inv = parameter_covariance(params)
+    Z = uncertainty_map(params, A_inv)
+    cv2.imwrite(params['results_dir']+"unc_map.tif", Z)
 
+    vmax = float(max(2, np.nanpercentile(Z, 80)))
+    img_save_path = params["results_dir"]+"calibration_uncertainty.png"
+    img = draw_map(Z, vmax, measurements[:,:2])
+    cv2.imwrite(img_save_path, add_colorbar(img, vmax, clipped=np.nanmax(Z)>vmax))
 
-    ignore_scenes =[]
-    measurements, mean_prediction, var_prediction,A_inv,A_info = gpr(params, ignore_scenes=ignore_scenes,measure_unc=True)
-
-    x = mean_prediction[:,0]
-    y = mean_prediction[:,1]
-    z =[]
-    scale = 1
-    for i in range(mean_prediction.shape[0]):
-        var_i = var_prediction[2*i:2*i+2,2*i:2*i+2]
-        # unc_i = np.power(np.linalg.det(var_i),0.25)*2
-        unc_i = cov2unc(var_i)
-        z.append(unc_i) #rms
-    z = np.array(z)
-    interp = LinearNDInterpolator(list(zip(x, y)), z)
-
-    X = np.linspace(0, width-1, width)
-    Y = np.linspace(0, height-1, height)
-    X, Y = np.meshgrid(X, Y)  # 2D grid for interpolation
-    Z = interp(X, Y)*scale
-    Z_valid = Z[~np.isnan(Z)]
-    n80 = int(len(Z_valid)*0.8)
-    vmax = max(2,np.sort(Z_valid)[n80])
-
-    ratio = height/width
-    fig, axes = plt.subplots(nrows=1, ncols=1, figsize=(10,10*ratio-1))
-    pcm = axes.imshow(Z,vmin=0.0, vmax= max(vmax,2))
-    cb = fig.colorbar(pcm, ax=axes, shrink=1)
-
-    # max_cov= 300
-    # scale = 10
-    # measurements, mean_prediction, var_prediction,A_inv,A_info = gpr(params, ignore_scenes=ignore_scenes,measure_unc=True, n_samples=10)
-    # for i in range(mean_prediction.shape[0]):
-    #     axis, angle= cov_geo(var_prediction[2*i:2*i+2,2*i:2*i+2])
-    #     e_x = mean_prediction[i,0]
-    #     e_y = mean_prediction[i,1]
-    #     if (e_x >0 and e_x < width) and (e_y>0 and e_y < height):
-    #         major_ax = min(int(axis[0]*scale*2), max_cov)
-    #         minor_ax = min(int(axis[1]*scale*2),max_cov)
-    #         ellipse = Ellipse(xy=(e_x, e_y), width=major_ax, height=minor_ax, angle=angle, edgecolor='orangered', fc='None', lw=2)
-    #         axes.plot( e_x, e_y, 'o', color = 'orangered', markerfacecolor= 'orangered' ,markersize=4)
-    #         # axes.scatter(mean_prediction[:,0],mean_prediction[:,1], label="Prediction", s=10, marker='x')
-    #         axes.add_patch(ellipse)
-    # axes.set_xlabel(f"Ellipse scale:{scale}")
-
-    axes.scatter(measurements[:,0],measurements[:,1],  s=30, edgecolors='w', label="Measurements")
-    axes.legend()
-    axes.set_title("Calibration uncertainty per pixels")
-
-
-
-    ## visualizationß
-    cv2.imwrite(params['results_dir']+"./unc_map.tif", Z)
-    img_name = "calibration_uncertainty"
-    img_save_path = params["results_dir"]+img_name+".png"
-    fig.savefig(img_save_path,bbox_inches='tight', pad_inches=0.1)
-    plt.close(fig)
-    return img_save_path
+    outside = float(np.isnan(Z).mean())
+    print(f"Uncertainty map: {img_save_path}")
+    if outside>0:
+        print(f"The gray area ({max(outside*100,0.1):.1f}% of the image) is outside of the estimated distortion model."
+              + (" Try a larger n_d." if params['n_d']<4 else ""))
+    return {"path": img_save_path, "outside": outside, "n_d": params['n_d']}

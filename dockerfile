@@ -45,7 +45,7 @@ RUN rm -rf /tmp/*
 #-----------------------------------------------------------
 
 # headless: OpenCV without its GTK window module
-RUN pip3 install pyinstaller scipy matplotlib pyyaml opencv-python-headless==4.10.0.84
+RUN pip3 install pyinstaller pyyaml opencv-python-headless==4.10.0.84
 # 5) 프로젝트 복사 및 빌드
 WORKDIR /app
 COPY . .
